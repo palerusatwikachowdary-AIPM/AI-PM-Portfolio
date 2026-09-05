@@ -1,0 +1,154 @@
+﻿<!DOCTYPE html>
+<html>
+<head>
+  <title>Live Razorpay Test Checkout</title>
+  <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+  <style>
+    body {
+      font-family: -apple-system, sans-serif;
+      background: #0f1117;
+      color: #e5e7eb;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      margin: 0;
+    }
+    .box {
+      background: #1a1d29;
+      border: 1px solid #2d3142;
+      border-radius: 12px;
+      padding: 32px;
+      max-width: 440px;
+      width: 100%;
+      text-align: center;
+    }
+    h1 { font-size: 20px; margin-bottom: 8px; }
+    p { color: #9ca3af; font-size: 14px; margin-bottom: 20px; }
+    .amount-row { display: flex; align-items: center; background: #0f1117; border: 1px solid #2d3142; border-radius: 8px; padding: 0 12px; margin-bottom: 16px; }
+    .amount-row span { color: #9ca3af; font-size: 15px; }
+    .amount-row input { flex: 1; background: none; border: none; color: #e5e7eb; font-size: 15px; padding: 12px 8px; outline: none; }
+    button {
+      background: #7c3aed;
+      color: white;
+      border: none;
+      padding: 12px 24px;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      width: 100%;
+    }
+    button:hover { background: #6d28d9; }
+    #result {
+      margin-top: 20px;
+      padding: 16px;
+      border-radius: 8px;
+      font-size: 13px;
+      text-align: left;
+      white-space: pre-wrap;
+      display: none;
+    }
+    .success { background: #052e1a; border: 1px solid #22c55e; color: #86efac; }
+    .failure { background: #2e0505; border: 1px solid #ef4444; color: #fca5a5; }
+    .logged { margin-top: 12px; font-size: 12px; color: #7c3aed; }
+    .redirect-note { margin-top: 8px; font-size: 12px; color: #6b7280; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>Cross-Border Payment Rescue Agent</h1>
+    <p>Live Razorpay Test-Mode Checkout<br>Test card: 4100 2800 0000 1007<br>(any CVV, any future expiry)</p>
+    <div class="amount-row">
+      <span>&#8377;</span>
+      <input type="number" id="amountInput" value="5000" min="1" />
+    </div>
+    <button onclick="startPayment()">Pay (Test)</button>
+    <div id="result"></div>
+  </div>
+
+  <script>
+    const resultDiv = document.getElementById("result");
+
+    function goBackToDashboard() {
+      const note = document.createElement("div");
+      note.className = "redirect-note";
+      note.innerText = "Returning to dashboard...";
+      resultDiv.appendChild(note);
+      setTimeout(function () {
+        window.location.href = "http://localhost:5173/";
+      }, 2200);
+    }
+
+    async function logToDashboard(paymentId, orderId, status, amount) {
+      try {
+        await fetch("http://127.0.0.1:8000/api/razorpay/record-payment", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            payment_id: paymentId,
+            order_id: orderId,
+            status: status,
+            amount_inr: amount,
+            corridor: "UK -> India"
+          })
+        });
+        const logged = document.createElement("div");
+        logged.className = "logged";
+        logged.innerText = "Logged to live dashboard.";
+        resultDiv.appendChild(logged);
+      } catch (e) {
+        console.error("Could not log to dashboard:", e);
+      }
+      goBackToDashboard();
+    }
+
+    async function startPayment() {
+      const amount = Number(document.getElementById("amountInput").value) || 5000;
+
+      const orderResponse = await fetch("http://127.0.0.1:8000/api/razorpay/create-order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ amount_inr: amount })
+      });
+      const orderData = await orderResponse.json();
+
+      const options = {
+        key: orderData.key_id,
+        amount: orderData.amount,
+        currency: orderData.currency,
+        name: "Cross-Border Payment Rescue Agent",
+        description: "Test Transaction",
+        order_id: orderData.order_id,
+        handler: function (response) {
+          resultDiv.className = "success";
+          resultDiv.style.display = "block";
+          resultDiv.innerText = "PAYMENT SUCCESSFUL\n\nAmount: Rs " + amount +
+            "\nPayment ID: " + response.razorpay_payment_id +
+            "\nOrder ID: " + response.razorpay_order_id;
+          logToDashboard(response.razorpay_payment_id, response.razorpay_order_id, "success", amount);
+        },
+        modal: {
+          ondismiss: function () {
+            resultDiv.className = "failure";
+            resultDiv.style.display = "block";
+            resultDiv.innerText = "PAYMENT CANCELLED OR FAILED\n\nThe checkout was closed without completing payment.";
+            logToDashboard("FAILED_" + Date.now(), orderData.order_id, "failed", amount);
+          }
+        },
+        theme: { color: "#7c3aed" }
+      };
+
+      const rzp = new Razorpay(options);
+      rzp.on("payment.failed", function (response) {
+        resultDiv.className = "failure";
+        resultDiv.style.display = "block";
+        resultDiv.innerText = "PAYMENT FAILED\n\nReason: " + response.error.description;
+        logToDashboard(response.error.metadata.payment_id || "FAILED_" + Date.now(), orderData.order_id, "failed", amount);
+      });
+      rzp.open();
+    }
+  </script>
+</body>
+</html>
